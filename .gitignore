@@ -1,0 +1,22 @@
+# 编译产物
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+build/app.res
+*.res.tmp
+
+# 运行期生成
+settings.ini
+settings.ini.bak
+settings.ini.keep*
+edid_baseline.bin
+edid_report.html
+switch_log*.csv
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
