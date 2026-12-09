@@ -6,7 +6,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `AutoTiming32_v7.12.2_发布包.zip` | 发布包：exe + 使用说明与更新记录.md + main.c 源码 |
+| `AutoTiming32_v7.12.2_release.zip` | 发布包：exe + 使用说明与更新记录.md + main.c 源码 |
 | `AutoTiming32.exe` | 单独的可执行文件（32 位，Win7 SP1 及以上） |
 
 ### 快速开始
