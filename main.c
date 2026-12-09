@@ -106,7 +106,7 @@ static void th_hline(HDC dc, int x1, int x2, int y, COLORREF col)
                       | WS_THICKFRAME | WS_MAXIMIZEBOX)
 
 /* ONLY place to change the title version (keep app.rc FILEVERSION in sync) */
-#define APP_VERSION_STR _T("7.12.2")
+#define APP_VERSION_STR _T("7.12.3")
 #define APP_TITLE       _T("自动切换显示器模式 32 位 v") APP_VERSION_STR
 
 /* ---------- 模式数据结构 ---------- */
@@ -7171,11 +7171,15 @@ static void paint_status_lines(HDC dc)
 
 static void fill_list(void);      /* update_status 里的列表自愈要用 */
 static void sync_hdr_button(void);   /* update_status 里要同步按钮文字 */
+static void sync_break_button(void);   /* “停止并恢复”按钮的可用性统一由它决定 */
 
 static void update_status(void)
 {
     fmt_refresh_from_dc();     /* 链路可能被驱动/系统重新协商，1Hz 刷新即可 */
     sync_hdr_button();
+    /* 兜底：任何路径改了 g_looping / g_manPrevValid 却没同步按钮，
+       最迟 1 秒内也会被纠正，杜绝“按钮亮着但点了没反应” */
+    sync_break_button();
     /* 备注列（编码/位深/HDR）也必须在 1Hz 刷新里跟一次：
        以前这里只刷状态栏和按钮，列表的备注列只在“换模式/读EDID”时才重画，
        于是用户在显卡驱动面板把 RGB 改成 YCbCr444 后，备注列会一直停在 RGB。
@@ -8026,7 +8030,7 @@ static void invalidate_bottom_row(void);   /* WM_DISPLAYCHANGE 里要用 */
 static void loop_set_ui_enabled(BOOL looping)
 {
     EnableWindow(g_btnLoop, !looping);
-    EnableWindow(g_btnBreak, looping);
+    sync_break_button();          /* 循环中=可停；非循环=仅在有手动切换可回退时可用 */
     if (g_btnPause) EnableWindow(g_btnPause, looping ? TRUE : FALSE);
     if (!looping) { g_paused = FALSE; g_pauseAccum = 0; }
     sync_pause_button();
@@ -8051,7 +8055,7 @@ static void start_loop(HWND hwnd)
 
     collect_selection();
     g_manPrevValid = FALSE;        /* 进循环后由循环自己的“停止并恢复”负责 */
-    if (g_btnBreak) EnableWindow(g_btnBreak, FALSE);
+    sync_break_button();
     g_paused = FALSE; g_pauseAccum = 0; g_pauseStart = 0;   /* 新一轮：暂停状态清零 */
     g_lastStepTick = GetTickCount();
     if (g_loopCount == 0) {
@@ -9685,6 +9689,18 @@ static void sync_pause_button(void)
     EnableWindow(g_btnPause, (g_looping && g_loopCount > 0) ? TRUE : FALSE);
 }
 
+/* “停止并恢复”按钮的可用性：唯一的判定来源。
+   以前这个按钮只在两处被显式 EnableWindow 过（开始循环 / 双击切换），
+   restore_manual_mode() 恢复成功后只清了 g_manPrevValid，没有把按钮置灰 ——
+   于是“已经恢复了，按钮还亮着，点了没反应”，很容易让人误判成程序卡死。
+   现在所有会改变 g_looping / g_manPrevValid 的地方都调它，1Hz 的 update_status
+   也会兜一次，彻底避免状态与界面不一致。 */
+static void sync_break_button(void)
+{
+    if (!g_btnBreak) return;
+    EnableWindow(g_btnBreak, (g_looping || g_manPrevValid) ? TRUE : FALSE);
+}
+
 static void toggle_pause(HWND hwnd)
 {
     if (!g_looping) return;
@@ -9719,29 +9735,29 @@ static void clear_monitor_state(void)
     g_statCycles = 0; g_statSwitches = 0; g_statFail = 0;
     g_statElapsed = 0; g_statStartTick = GetTickCount();
     g_manPrevValid = FALSE;
-    if (g_btnBreak) EnableWindow(g_btnBreak, FALSE);
+    sync_break_button();
 }
 
 /* 手动双击切换后回退到切换前的模式（ESC 与“停止并恢复”按钮共用） */
 static void restore_manual_mode(HWND hwnd)
 {
-    DEVMODEA dm;
-    LONG r;
-    if (!g_manPrevValid) return;
-    ZeroMemory(&dm, sizeof(dm)); dm.dmSize = sizeof(dm);
-    dm.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-    dm.dmBitsPerPel = g_manPrevBpp ? g_manPrevBpp : 32;
-    dm.dmPelsWidth = g_manPrevW;
-    dm.dmPelsHeight = g_manPrevH;
-    dm.dmDisplayFrequency = g_manPrevF;
-    r = ChangeDisplaySettingsExA(sel_dev(), &dm, NULL, CDS_UPDATEREGISTRY, NULL);
-    g_manPrevValid = FALSE;
-    if (r == DISP_CHANGE_SUCCESSFUL) {
+    BOOL ok;
+    if (!g_manPrevValid) { sync_break_button(); return; }
+    /* 用带回读校验 + 多次重试的版本：原来只调一次 ChangeDisplaySettingsEx 就完事，
+       驱动偶尔会“返回成功但实际没生效”，界面上看着像恢复了，其实还停在别的模式。
+       重试版每次都会 EnumDisplaySettings 核对，确认真的到位。 */
+    ok = restore_mode_retry(sel_dev(), g_manPrevW, g_manPrevH, g_manPrevF, g_manPrevBpp);
+    if (ok) {
+        /* 只有确认恢复成功才清掉回退点，并立刻把按钮置灰 —— 这是本轮修的 bug 本体 */
+        g_manPrevValid = FALSE;
+        sync_break_button();
         if (g_patMode != PAT_OFF) { g_patStage = -1; pattern_advance(hwnd); }
         refresh_list_text(); update_status();
         set_status_line(0, _T("已切回手动切换前的分辨率/刷新率。"));
     } else {
-        set_status_line(0, _T("切回原模式失败：该模式可能已不可用，请手动重新读取 EDID。"));
+        /* 恢复失败：保留回退点，按钮继续可用，让用户可以再点一次重试 */
+        sync_break_button();
+        set_status_line(0, _T("切回原模式失败：该模式可能已不可用，可再点一次重试，或手动重新读取 EDID。"));
     }
 }
 
@@ -10106,7 +10122,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         refresh_list_text(); update_status();
                         set_status_line(0,
                         _T("已临时切换到该分辨率/刷新率（不写注册表）；按 ESC 或“停止并恢复”可切回。"));
-                        if (g_btnBreak) EnableWindow(g_btnBreak, g_manPrevValid ? TRUE : FALSE);
+                        sync_break_button();
                     } else {
                         refresh_list_text();
                         MessageBox(hwnd, _T("该模式当前无法切换（CDS 检测未通过）。"),
@@ -10224,6 +10240,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case 3:  /* 停止并恢复：循环中=停循环；非循环但有手动切换=切回原模式 */
             if (g_looping) stop_loop(hwnd);
             else if (g_manPrevValid) restore_manual_mode(hwnd);
+            else {
+                /* 正常情况这里点不到（按钮已置灰），只有极端时序才可能进来。
+                   给一句明确提示，避免“点了完全没反应”的错觉。 */
+                sync_break_button();
+                set_status_line(0, _T("当前没有需要恢复的模式：循环未运行，也没有手动切换记录。"));
+            }
             return 0;
         case 60:  /* F5：强制重新枚举 + 重填 + 重绘（界面没画出来时按一下就恢复） */
             if (!g_looping) {

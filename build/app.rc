@@ -5,8 +5,8 @@
 1 ICON "icon/app.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 7,12,2,0
- PRODUCTVERSION 7,12,2,0
+ FILEVERSION 7,12,3,0
+ PRODUCTVERSION 7,12,3,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,11 +19,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "AutoTiming32"
             VALUE "FileDescription", "Auto Timing 32"
-            VALUE "FileVersion", "7.12.2.0"
+            VALUE "FileVersion", "7.12.3.0"
             VALUE "InternalName", "AutoTiming32"
             VALUE "OriginalFilename", "AutoTiming32.exe"
             VALUE "ProductName", "Auto Timing 32"
-            VALUE "ProductVersion", "7.12.2.0"
+            VALUE "ProductVersion", "7.12.3.0"
         END
     END
     BLOCK "VarFileInfo"
